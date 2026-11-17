@@ -1,0 +1,11 @@
+# Python
+__pycache__/
+.venv/
+*.egg-info/
+.ipynb_checkpoints/
+
+# Data (not redistributed; see data/README.md)
+data/*
+!data/README.md
+data_parquet/
+processed/

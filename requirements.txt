@@ -1,0 +1,9 @@
+# Tested with Python 3.12
+pandas>=2.0
+numpy>=1.24
+scipy>=1.10
+scikit-learn>=1.3
+matplotlib>=3.7
+pyarrow>=14.0.1   # older versions raise ArrowKeyError when writing Parquet
+lifelines>=0.27
+imbalanced-learn>=0.11
