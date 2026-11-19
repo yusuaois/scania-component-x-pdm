@@ -7,3 +7,4 @@ matplotlib>=3.7
 pyarrow>=14.0.1   # older versions raise ArrowKeyError when writing Parquet
 lifelines>=0.27
 imbalanced-learn>=0.11
+minisom>=2.3      # self-organising map (notebooks 03a-05)

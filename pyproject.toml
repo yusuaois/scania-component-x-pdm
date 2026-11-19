@@ -18,6 +18,7 @@ dependencies = [
     "pyarrow>=14.0.1",
     "lifelines>=0.27",
     "imbalanced-learn>=0.11",
+    "minisom>=2.3",
 ]
 
 [tool.setuptools.packages.find]
