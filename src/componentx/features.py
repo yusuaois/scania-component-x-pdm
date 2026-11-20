@@ -257,3 +257,18 @@ class AutoSkewTransformer(BaseEstimator, TransformerMixin):
                               "mirrored": p["mirror"], "transformation": p["kind"],
                               "λ": p["lam"], "skew after": p["skew_after"]}
                              for n, p in zip(names, self.params_)])
+
+
+def increment_profiles(ro: pd.DataFrame, hists=("167", "272", "158", "397"), k: int = 5) -> pd.DataFrame:
+    """Normalised increment profiles (all bins) over the last k observed readouts, carried
+    forward where values are missing. Column names: p<h>_<bin>."""
+    out = []
+    for h in hists:
+        cols = hist_cols(h)
+        obs = ro[cols[0]].notna().to_numpy()
+        sub = ro.loc[obs, ["vehicle_id", "time_step"] + cols]
+        prev, _ = _lag_obs(sub, cols, k)
+        p = _normalize_rows(np.clip(sub[cols].to_numpy(np.float32) - prev.to_numpy(np.float32), 0, None))
+        vals = pd.DataFrame(p, index=sub.index, columns=[f"p{h}_{i}" for i in range(len(cols))])
+        out.append(_expand_ffill(vals, obs, ro))
+    return pd.concat(out, axis=1)

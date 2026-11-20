@@ -45,3 +45,29 @@ def quantization_error(X: np.ndarray, W: np.ndarray, chunk: int = 50_000):
         bmu[s:s + chunk] = b
         qe[s:s + chunk] = np.sqrt(np.maximum(d2[np.arange(len(x)), b], 0))
     return qe, bmu
+
+
+def cusum_by_vehicle(score, vehicle, time, mu, sigma, k=0.5, own_reference=False):
+    """One-sided CUSUM per vehicle: C_t = max(0, C_{t-1} + z_t - k).
+
+    own_reference=False: z_t = (s_t - mu) / sigma   (reference: normal operation of the fleet)
+    own_reference=True : z_t = (s_t - mean of earlier readouts of the same vehicle) / sigma
+    Returns C_t in the original row order.
+    """
+    score = np.asarray(score, float); vehicle = np.asarray(vehicle); time = np.asarray(time, float)
+    order = np.lexsort((time, vehicle))
+    s, v = score[order], vehicle[order]
+    out = np.empty(len(s)); c = 0.0; run_sum = 0.0; run_n = 0
+    for i in range(len(s)):
+        if i == 0 or v[i] != v[i - 1]:
+            c, run_sum, run_n = 0.0, 0.0, 0
+        if own_reference:
+            ref = run_sum / run_n if run_n else s[i]
+        else:
+            ref = mu
+        z = (s[i] - ref) / sigma
+        c = max(0.0, c + z - k)
+        out[i] = c
+        run_sum += s[i]; run_n += 1
+    res = np.empty(len(s)); res[order] = out
+    return res
