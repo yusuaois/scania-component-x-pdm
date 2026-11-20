@@ -71,3 +71,10 @@ def cusum_by_vehicle(score, vehicle, time, mu, sigma, k=0.5, own_reference=False
         run_sum += s[i]; run_n += 1
     res = np.empty(len(s)); res[order] = out
     return res
+
+
+def neuron_risk(bmu_train: np.ndarray, y_train: np.ndarray, n_units: int, a: float = 20) -> np.ndarray:
+    """Smoothed share of warning-window readouts per neuron."""
+    cnt = np.bincount(bmu_train, minlength=n_units)
+    pos = np.bincount(bmu_train, weights=y_train, minlength=n_units)
+    return (pos + a * y_train.mean()) / (cnt + a)
