@@ -1,0 +1,326 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\usepackage{siunitx}
+\sisetup{group-separator={,},group-minimum-digits=4}
+
+\pdfinfoomitdate=1
+\pdftrailerid{}
+\pdfsuppressptexinfo=-1
+\hypersetup{pdftitle={Predictive Maintenance of Component X in Scania Trucks},
+            pdfauthor={yusuaois}, pdfsubject={Technical report}, pdfcreator={}, pdfproducer={}}
+
+\title{Predictive Maintenance of Component X in Scania Trucks:\\
+Survival Modelling, Cost-Optimal Decisions and Diagnosis from Operational Data}
+\author{yusuaois}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+This report analyses the public SCANIA Component X dataset, which contains irregularly sampled operational readouts,
+vehicle specifications and repair records of 33,641 heavy trucks. The task is to decide, at the last readout of a
+vehicle, whether Component X should be inspected, under an asymmetric cost matrix in which a missed failure costs
+200--500 and an unnecessary inspection 7--10. Because all raw variables are cumulative, they mainly measure age; the
+central question is therefore whether the operational data carry information about the condition of the component
+beyond vehicle age. Usage rates and normalised operating profiles decouple the features from age. Within age deciles,
+the discrimination of the warning window rises from an AUC of 0.53 with age alone to 0.74 with operational
+features. Unsupervised anomaly detection (self-organising map, PCA, Isolation Forest) separates the warning window
+only weakly, whereas scoring the neurons of the same map by the share of known failures does separate it. An analysis
+of how the validation and test vehicles were cut reveals a fixed cut rule and an inverted coding of classes 1--4;
+training on emulated cuts and choosing the class by the Bayes rule gives a test cost of 6.65 per vehicle, 32\,\%
+below inspecting every vehicle and 1.59 below the same model without operational data. Surrogate rules, forward
+and backward chaining, case-based reasoning and SOM localisation explain the individual decisions.
+\end{abstract}
+
+\section{Problem}
+
+Predictive maintenance aims to replace a component shortly before it fails, avoiding both breakdowns and unnecessary
+workshop visits. The SCANIA Component X dataset \citep{scania_dataset_v3,kharazian2025} was released for the
+Industrial Challenge of the IDA 2024 symposium and describes an anonymised engine component of heavy trucks. For each
+vehicle in the validation and test sets, the class of its last readout has to be predicted: class 0 if the repair is
+more than 48 time units away, classes 1--4 for the windows (24,\,48], (12,\,24], (6,\,12] and [0,\,6]. Decisions are
+scored with the cost matrix of the challenge (Table~\ref{tab:cost}).
+
+\begin{table}[h]
+\centering
+\caption{Cost matrix COST[actual, predicted].}
+\label{tab:cost}
+\begin{tabular}{lrrrrr}
+\toprule
+actual $\backslash$ predicted & 0 & 1 & 2 & 3 & 4 \\
+\midrule
+0 & 0 & 7 & 8 & 9 & 10 \\
+1 & 200 & 0 & 7 & 8 & 9 \\
+2 & 300 & 200 & 0 & 7 & 8 \\
+3 & 400 & 300 & 200 & 0 & 7 \\
+4 & 500 & 400 & 300 & 200 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On the validation set, never warning costs 11.4 per vehicle and inspecting every vehicle 9.8. The work addresses
+three questions: (i) whether the operational data contain information about the component beyond age,
+(ii) which modelling approach turns this information into low-cost decisions, and (iii) how individual decisions can
+be explained.
+
+\section{Data}
+
+\paragraph{Content.} The training set contains \num{1122452} readouts of \num{23550} vehicles, the validation set
+\num{196227} readouts of \num{5046} vehicles and the test set \num{198140} readouts of \num{5045} vehicles. Each
+readout holds eight counters and six histograms with 10--36 bins (105 columns); eight categorical specifications
+describe each vehicle. For the training vehicles, the observation time and a repair indicator are given: 2,272
+vehicles (9.6\,\%) were repaired, the others are right-censored. Timestamps are relative and of unknown unit;
+variable names are anonymised.
+
+\paragraph{Audit.} There are no duplicate readouts and no violations of time order; seven negative jumps in one
+counter are of rounding magnitude, so all variables are treated as cumulative. Values are missing block-wise: a
+histogram is always missing with all of its bins, and some groups of variables are missing together, which points to
+interrupted connections to individual control units. The bin sums of three histograms are proportional to counter
+\texttt{835\_0} (Spearman $\rho \approx 0.999$), so a histogram normalised by its sum is the share of operating time
+spent in each operating range.
+
+\paragraph{Labels.} For training readouts of repaired vehicles, the class follows from the time to repair. For a
+censored vehicle, a readout less than 48 time units before the end of observation can belong to any class; such
+readouts (about 18\,\% of all training readouts) receive the label $-1$ and are excluded from supervised training,
+while survival models use them as censored observations.
+
+\paragraph{Age as confounder.} Within a vehicle, practically all columns increase monotonically with age (median
+$\rho = 1.00$); across the fleet, 40\,\% of the columns have $\rho > 0.8$ with age. A model on raw values would mainly
+learn that older vehicles fail more often (Figure~\ref{fig:survival}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig1_survival.png}
+\caption{Observation time by repair status and Kaplan-Meier estimate of the survival function of Component X with
+95\,\% confidence band (notebook 01, Section 1.2.2).}
+\label{fig:survival}
+\end{figure}
+
+\section{Methods}
+
+\subsection{Features}
+Counters are turned into usage rates: the slope over the last five observed readouts (\texttt{rate\_k}), the counter
+divided by age (\texttt{rate\_life}) and their ratio. Histograms are differenced over the last five readouts and
+normalised to an operating profile $p$, from which four features are derived: the Jensen-Shannon divergence
+\citep{lin1991} to the mean fleet profile and to the vehicle's own early profile, the centroid and the normalised
+entropy. All features use only readouts up to the current time; rates over spans below two time units are discarded.
+Missing values are handled by computing features on observed readouts and carrying them forward, which is equivalent to
+linear extrapolation of the counters and was the most accurate causal method in a masking experiment. The derived 48
+features have a median $|\rho|$ with age far below that of the raw columns (Figure~\ref{fig:age}).
+
+Each feature is transformed by the candidate (square root, logarithm, reciprocal, Box-Cox, Yeo-Johnson
+\citep{yeo2000}) that minimises absolute skewness on the training folds, and then standardised. Outliers were analysed
+with classical and robust (MCD, \citep{rousseeuw1999}) Mahalanobis distances and DBSCAN \citep{ester1996}; flagged
+vehicles have a 1.4--2.4 times higher repair rate and are therefore kept.
+
+\subsection{Feature selection}
+Features are ranked per training fold by univariate AUC, mutual information, random-forest importance and an
+age-stratified AUC: the AUC is computed within age deciles and averaged with weights equal to the number of
+positive-negative pairs. Features with an age-stratified $|\text{AUC} - 0.5| < 0.02$ are excluded, one feature is kept
+per redundancy group ($|\rho| > 0.9$), and the 20 best remain. The age-stratified AUC serves throughout as the measure of
+information beyond age.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.75\linewidth]{figures/fig2_age_decoupling.png}
+\caption{Absolute Spearman correlation with age for the 105 raw columns and the 48 derived features (notebook 02a,
+Section 2.3.1).}
+\label{fig:age}
+\end{figure}
+
+\subsection{Anomaly detection}
+A self-organising map \citep{kohonen1990} with $32 \times 32$ neurons is trained on 40,000 normal readouts (class 0)
+per fold; the quantisation error is the anomaly score. Contextual (per specification) and collective (moving average)
+variants, a PCA reconstruction error, an Isolation Forest \citep{liu2008}, a SOM on residuals after regressing out age
+and specification, CUSUM statistics \citep{page1954} and a SOM on the 66 raw profile bins are compared. In a
+semi-supervised variant, each neuron is scored by the smoothed share of warning-window readouts mapped to it,
+$(n_\text{warn} + 20 p_0)/(n + 20)$.
+
+\subsection{Survival models and decision}
+The lifetime is fitted by maximum likelihood with right censoring and left truncation (1,306 vehicles enter the
+study after age 20),
+\begin{equation}
+\ell(\theta) = \sum_{\text{repaired}} \ln f(t_i) + \sum_{\text{censored}} \ln S(t_i) - \sum_i \ln S(a_i),
+\end{equation}
+comparing five two-parameter families with the generalised gamma distribution \citep{prentice1974}. Conditional
+class probabilities follow from $P(\text{RUL} > w \mid T > t) = S(t + w)/S(t)$ (age model). Models with covariates
+are a Cox model \citep{cox1972} with ridge penalty, a similarity model that applies the Kaplan-Meier estimator
+\citep{kaplan1958} to the $k \approx 300$ nearest training readouts, gradient boosting \citep{friedman2001} with class
+weights, and their ensemble; all survival models use lifelines \citep{davidsonpilon2019}, all other models
+scikit-learn \citep{pedregosa2011}. Every model returns class probabilities $p_c$, and the class with minimal expected
+cost is chosen,
+\begin{equation}
+\hat c = \arg\min_k \sum_{c=0}^{4} p_c \, \text{COST}[c, k],
+\end{equation}
+after a prior-shift correction $p'_c \propto p_c \, \pi'_c / \pi_c$ when the class shares of the target data differ.
+
+\subsection{Diagnosis}
+A shallow decision tree is fitted to the decisions of the final model (surrogate), with depth fixed in advance by
+cross-validated Cohen's $\kappa$. Its paths form a rule base with measurement, path and action rules, evaluated by
+forward and backward chaining. Case-based reasoning \citep{aamodt1994} retrieves the $k \approx 150$ most similar
+training vehicles with known outcome. SOM localisation compares the prototype of a vehicle's neuron with the nearest
+neuron whose risk is at most the base rate.
+
+\section{Evaluation protocol}
+
+Cross-validation uses five folds split by vehicle and stratified by repair status; every learned step (imputation,
+transformation, scaling, feature selection, SOM, resampling) is fitted on the training folds only. A leakage experiment
+shows why: with random readout folds, the PR-AUC of the same gradient boosting model rises from 0.08 to 0.49, and with
+SMOTE \citep{chawla2002} applied before the split to 0.98. Associations of missingness with the target were tested
+with the Cochran-Mantel-Haenszel procedure \citep{mantel1959} across age strata.
+
+\paragraph{Construction of the validation and test sets.} The documentation states that each history ends at a random
+readout. For the class-0 vehicles this is not the case: their age at the cut matches the last readout followed by more
+than 48 time units until the end of study (KS distance 0.027, versus 0.44 for a random readout). For repaired
+vehicles, the random-readout rule reproduces the number of vehicles in the warning window (139 expected, 136
+observed), but the class distribution fits only if classes 1--4 are coded in reverse: $\chi^2 = 205.6$
+($p = 2.6 \cdot 10^{-44}$) for the documented coding versus $\chi^2 = 3.5$ ($p = 0.32$) for the reversed coding.
+
+\paragraph{Two evaluations.} Evaluation A uses up to five random readouts per vehicle of the evaluation fold and
+measures the situation in ongoing operation (C-index \citep{harrell1982}, ROC-AUC, age-stratified AUC, Brier score,
+cost per readout). Evaluation B cuts every vehicle once by the rule found above (five draws for repaired vehicles)
+and reports the cost per vehicle. Model and coding are chosen on the validation set; the test set is evaluated
+once. Uncertainty of cost differences on the test set is estimated by a bootstrap over vehicles. The prerequisites of
+a degradation model were checked with monotonicity, prognosability and trendability \citep{coble2009}.
+
+\section{Results}
+
+\paragraph{Lifetime.} The generalised gamma distribution fits best ($\lambda = -1.15$; $\Delta\text{AIC} = 59$ to the
+log-normal and 252 to the Weibull distribution) and stays within 0.009 of the Kaplan-Meier estimate
+(Figure~\ref{fig:lifetime}). The failure rate increases until about $t = 250$ and then stays at about 0.0009 per time
+unit. Ignoring censoring is severe: estimated from repaired vehicles only, $S(300) = 0.14$ instead of 0.87.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig3_lifetime.png}
+\caption{Kaplan-Meier estimate and maximum-likelihood fits under censoring and truncation (left) and their deviation
+from the Kaplan-Meier estimate (right) (notebook 04, Section 4.1).}
+\label{fig:lifetime}
+\end{figure}
+
+\paragraph{Anomaly detection.} All unsupervised detectors separate the warning window only weakly (ROC-AUC
+0.540--0.578, age-stratified 0.523--0.565). On the validation set the SOM alarm costs 10.2 per vehicle, more than
+inspecting every vehicle. The semi-supervised SOM reaches an age-stratified AUC of 0.65 in cross-validation and costs
+8.0 per vehicle on the validation set: Component X fails in operating states that are common but riskier than others,
+not in rare states.
+
+\paragraph{Cross-validation.} Table~\ref{tab:cv} summarises both evaluations. Age alone orders the remaining time only
+weakly and carries no information at equal age; the specification raises the age-stratified AUC to 0.65, the
+operational features to 0.72--0.74. Under the challenge cut (B), age even works in the wrong direction (ROC-AUC 0.44),
+because censored vehicles are cut late and are old. Gradient boosting trained on emulated cuts is the cheapest model
+in evaluation B (Figure~\ref{fig:cv}).
+
+\begin{table}[t]
+\centering
+\caption{Cross-validation results (means over five folds; notebook 04, Section 4.3).}
+\label{tab:cv}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrr}
+\toprule
+model & C-index (A) & AUC age-strat. (A) & cost/readout (A) & cost/vehicle (B) \\
+\midrule
+age model & 0.622 & 0.527 & 8.102 & 8.231 \\
+Cox: age + specification & 0.682 & 0.650 & 6.439 & 8.036 \\
+Cox: + features & 0.730 & 0.716 & 5.869 & 6.484 \\
+similarity model & 0.706 & 0.703 & 5.936 & 6.943 \\
+gradient boosting & 0.721 & 0.737 & 5.666 & 6.556 \\
+ensemble & 0.739 & 0.738 & 5.447 & 6.522 \\
+gradient boosting, emulated cut & -- & -- & -- & 5.574 \\
+\quad age + specification only & -- & -- & -- & 6.667 \\
+never warn & -- & -- & 10.332 & 8.022 \\
+inspect all & -- & -- & 9.901 & 9.922 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig4_cross_validation.png}
+\caption{Cross-validation: age-stratified AUC and cost per readout in evaluation A, cost per vehicle in evaluation B
+(mean $\pm$ standard deviation over five folds; notebook 04, Section 4.3).}
+\label{fig:cv}
+\end{figure}
+
+\paragraph{Degradation.} Neither the SOM risk nor the Cox linear predictor qualifies as a health indicator
+(repaired vehicles: monotonicity 0.15--0.20, prognosability 0.07--0.25, trendability 0.14--0.18). Repaired vehicles differ from
+censored ones by a higher level that already exists 100 time units before the repair, not by an increase.
+
+\paragraph{Validation and test.} On the validation set, the reversed coding lowers the cost of the two models trained
+on emulated cuts (6.78 $\to$ 6.11 and 8.01 $\to$ 6.81), while it changes the other models by at most 0.6. The final
+model is gradient boosting on emulated cuts with reversed coding (validation ROC-AUC 0.785, PR-AUC 0.122 at a base rate
+of 2.7\,\%). Table~\ref{tab:test} reports the single evaluation on the test set.
+
+\begin{table}[t]
+\centering
+\caption{Test set, cost per vehicle and ROC-AUC (notebook 04, Section 4.5).}
+\label{tab:test}
+\begin{tabular}{lrr}
+\toprule
+strategy / model & cost per vehicle & ROC-AUC \\
+\midrule
+never warn & 11.120 & -- \\
+inspect all & 9.846 & -- \\
+age model & 10.501 & 0.433 \\
+gradient boosting, emulated cut, age + specification only & 8.241 & 0.668 \\
+final model (gradient boosting, emulated cut) & 6.652 & 0.771 \\
+final model with documented coding & 7.514 & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The final model costs 3.194 less per vehicle than inspecting every vehicle (95\,\% bootstrap CI $-4.306$ to
+$-1.994$) and 1.589 less than the same method without operational data (CI $-2.682$ to $-0.535$). It reports 64\,\% of the
+vehicles in the warning window and 25\,\% of the others.
+
+\paragraph{Diagnosis.} The surrogate tree of depth 5 reproduces 81\,\% of the final decisions on the validation set
+($\kappa = 0.54$) and costs 6.95 per vehicle on its own. Of its 30 path rules, four lead to an alarm; all require a
+high lifetime growth of counter 666 and an age below about 270, and three of them a high centroid of histogram 167.
+Case-based reasoning reaches a ROC-AUC of 0.72 and shows the workshop concrete vehicles with known outcome. Rules and
+SOM localisation name different features: the rules describe large-scale risk factors, the SOM the local deviation
+from the nearest normal state.
+
+\section{Limitations}
+
+\begin{itemize}
+\item Precision is low: even in the alarm rules, more than 90\,\% of the vehicles are not repaired within the
+  warning window. The decisions pay off because of the cost asymmetry, not because failures are predicted reliably.
+\item The validation and test sets contain only 136 and 142 vehicles in the warning window; confidence intervals of
+  the cost are correspondingly wide, and part of the validation advantage (6.11 versus 6.65 on the test set) is due to
+  selecting model and coding on the same data.
+\item The reversed class coding is inferred from the class distribution and is not documented; a deployment would
+  require confirmation by the data provider.
+\item Variables are anonymised and partly scaled, and repair and readout frequencies may have been altered. Absolute
+  quantities do not transfer to a real fleet, and the diagnosis can name conspicuous measurements but not a physical
+  cause.
+\end{itemize}
+
+\section{Reproducibility}
+
+\sloppy
+The analysis runs in ten Jupyter notebooks on top of a small Python package (\texttt{src/componentx}); the data are
+downloaded from the Swedish National Data Service with \texttt{scripts/download\_data.py}, and
+\texttt{scripts/run\_notebooks.py} executes all notebooks in order. All random choices use fixed seeds. The stored
+outputs were produced with Python 3.12.11, numpy 2.0.1, pandas 2.2.3, scipy 1.15.2, scikit-learn 1.7.2,
+lifelines 0.30.3 and MiniSom 2.3.6 on 32 logical cores (MKL 24 and OpenMP 32 threads). With other library versions,
+thread counts or machines, results that rely on parallel floating-point operations may differ slightly; between two
+runs, the AUCs of the SOMs trained on regression residuals (conditional SOM and CUSUM variants) differed in the third
+decimal. The run script reports the thread counts of the BLAS and OpenMP libraries and can fix them
+(\texttt{--threads}).
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}
