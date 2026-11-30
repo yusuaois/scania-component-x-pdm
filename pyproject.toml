@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "componentx"
 version = "0.1.0"
 description = "Helper package for predictive-maintenance analysis of the SCANIA Component X dataset"
+readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "yusuaois" }]
 requires-python = ">=3.10"
