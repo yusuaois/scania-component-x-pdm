@@ -1,0 +1,51 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below, and cite the dataset."
+title: "Predictive maintenance of Component X in Scania trucks"
+type: software
+authors:
+  - alias: yusuaois
+license: MIT
+keywords:
+  - predictive maintenance
+  - survival analysis
+  - remaining useful life
+  - self-organizing map
+  - cost-sensitive classification
+references:
+  - type: data
+    title: "SCANIA Component X Dataset: A Real-World Multivariate Time Series Dataset for Predictive Maintenance"
+    version: "3"
+    authors:
+      - family-names: Lindgren
+        given-names: Tony
+      - family-names: Steinert
+        given-names: Olof
+      - family-names: Andersson Reyna
+        given-names: Oskar
+      - family-names: Kharazian
+        given-names: Zahra
+      - family-names: Magnússon
+        given-names: Sindri
+    publisher:
+      name: Scania CV AB
+    year: 2025
+    doi: 10.5878/bnh5-ka77
+    license: CC-BY-4.0
+  - type: article
+    title: "SCANIA Component X dataset: a real-world multivariate time series dataset for predictive maintenance"
+    authors:
+      - family-names: Kharazian
+        given-names: Zahra
+      - family-names: Lindgren
+        given-names: Tony
+      - family-names: Magnússon
+        given-names: Sindri
+      - family-names: Steinert
+        given-names: Olof
+      - family-names: Andersson Reyna
+        given-names: Oskar
+    journal: Scientific Data
+    volume: 12
+    start: 493
+    year: 2025
+    doi: 10.1038/s41597-025-04802-6
